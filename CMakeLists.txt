@@ -95,7 +95,7 @@ target_compile_definitions(HALO PRIVATE
 target_link_libraries(HALO PRIVATE
     HaloAssets
     moonbase::licensing
-    juce::juce_gui_extra
+    juce::juce_gui_basics
     juce::juce_product_unlocking
     juce::juce_cryptography
     juce::juce_recommended_config_flags
