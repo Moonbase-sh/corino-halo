@@ -1,0 +1,42 @@
+name: Build HALO (macOS)
+description: >
+  Install Homebrew deps, configure, build, ad-hoc sign, and verify that the
+  resulting HALO.app links only system frameworks. Output is at
+  build/HALO_artefacts/Release/HALO.app.
+
+runs:
+  using: composite
+  steps:
+    - name: Install build dependencies
+      shell: bash
+      run: |
+        brew update
+        brew install ninja openssl@3 nlohmann-json
+
+    - name: Configure
+      shell: bash
+      run: cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+    - name: Build
+      shell: bash
+      run: cmake --build build --target HALO -j
+
+    - name: Ad-hoc sign
+      shell: bash
+      run: codesign --force --deep -s - build/HALO_artefacts/Release/HALO.app
+
+    - name: Verify portability
+      shell: bash
+      run: |
+        # Bundle must not depend on anything outside /usr/lib and /System
+        # frameworks — OpenSSL is statically linked. If something leaks in
+        # via a new dependency, fail loudly here.
+        BAD=$(otool -L build/HALO_artefacts/Release/HALO.app/Contents/MacOS/HALO \
+                | tail -n +2 \
+                | awk '{print $1}' \
+                | grep -vE '^(/usr/lib/|/System/)' || true)
+        if [ -n "$BAD" ]; then
+          echo "Non-portable dylib references detected:" >&2
+          echo "$BAD" >&2
+          exit 1
+        fi

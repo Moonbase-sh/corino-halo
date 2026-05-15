@@ -1,0 +1,36 @@
+name: CI
+
+# Builds HALO for each supported platform on every pull request and on pushes
+# to main. Does not publish anything — that's release.yml's job.
+#
+# Both jobs use the same composite actions under .github/actions/ that the
+# release workflow uses, so a green CI run is a real guarantee the release
+# job will be able to produce a binary too.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/build-halo-macos
+
+  build-windows:
+    runs-on: windows-2022
+    env:
+      VCPKG_DEFAULT_TRIPLET: x64-windows-static
+      VCPKG_BINARY_SOURCES: 'clear;x-gha,readwrite'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/build-halo-windows

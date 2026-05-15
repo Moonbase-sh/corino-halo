@@ -1,0 +1,11 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "halo",
+  "version-string": "1.0.0",
+  "description": "Build-time dependencies pulled in via vcpkg on Windows. macOS uses Homebrew (see README).",
+  "dependencies": [
+    { "name": "curl",          "features": ["ssl"] },
+    { "name": "openssl"        },
+    { "name": "nlohmann-json"  }
+  ]
+}
