@@ -41,7 +41,23 @@ runs:
           Write-Error "HALO.exe not found at $exe"
           exit 1
         }
-        $deps = dumpbin /DEPENDENTS $exe
+
+        # dumpbin is part of MSVC but isn't on PATH outside a Developer
+        # Command Prompt. Locate the latest install via vswhere.
+        $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+        $vsRoot  = & $vswhere -latest -products * `
+                              -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+                              -property installationPath
+        $vcDir   = Get-ChildItem "$vsRoot\VC\Tools\MSVC" -Directory `
+                     | Sort-Object Name -Descending `
+                     | Select-Object -First 1
+        $dumpbin = Join-Path $vcDir.FullName 'bin\Hostx64\x64\dumpbin.exe'
+        if (-not (Test-Path $dumpbin)) {
+          Write-Error "dumpbin not found at $dumpbin"
+          exit 1
+        }
+
+        $deps = & $dumpbin /DEPENDENTS $exe
         Write-Output $deps
         $bad = $deps `
           | Select-String -Pattern '^\s+(\w[\w\.\-]+\.dll)\s*$' `
