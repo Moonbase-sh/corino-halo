@@ -62,7 +62,7 @@ runs:
         $bad = $deps `
           | Select-String -Pattern '^\s+(\w[\w\.\-]+\.dll)\s*$' `
           | ForEach-Object { $_.Matches[0].Groups[1].Value } `
-          | Where-Object { $_ -notmatch '^(KERNEL32|USER32|GDI32|ole32|OLEAUT32|ADVAPI32|SHELL32|SHLWAPI|COMDLG32|COMCTL32|WINMM|VERSION|WS2_32|CRYPT32|BCRYPT|IMM32|SETUPAPI|MSIMG32|UxTheme|d3d11|D3D11|d3dcompiler_47|dwmapi|dxgi|api-ms-.*|WINHTTP|MFPlat|mfplat|mf|mfreadwrite|RPCRT4|NETAPI32|wininet|WINSPOOL|d2d1|dwrite|propsys)\.dll$' }
+          | Where-Object { $_ -notmatch '^(KERNEL32|USER32|GDI32|ole32|OLEAUT32|ADVAPI32|SHELL32|SHLWAPI|COMDLG32|COMCTL32|WINMM|VERSION|WS2_32|CRYPT32|BCRYPT|IMM32|SETUPAPI|MSIMG32|UxTheme|d3d11|D3D11|d3dcompiler_47|dwmapi|dxgi|dcomp|api-ms-.*|WINHTTP|MFPlat|mfplat|mf|mfreadwrite|RPCRT4|NETAPI32|wininet|WINSPOOL|d2d1|dwrite|propsys|Secur32|IPHLPAPI|userenv|powrprof)\.dll$' }
         if ($bad) {
           Write-Error "Non-system DLL imports detected: $bad"
           exit 1
