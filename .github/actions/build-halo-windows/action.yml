@@ -1,0 +1,53 @@
+name: Build HALO (Windows)
+description: >
+  Configure with the vcpkg toolchain, build with MSVC, and verify that the
+  resulting HALO.exe only imports system DLLs. Output is at
+  build/HALO_artefacts/Release/HALO.exe.
+
+  Caller must set the following job-level env vars:
+    VCPKG_DEFAULT_TRIPLET: x64-windows-static
+    VCPKG_BINARY_SOURCES:  'clear;x-gha,readwrite'
+
+runs:
+  using: composite
+  steps:
+    - name: Export GitHub Actions cache vars for vcpkg
+      uses: actions/github-script@v7
+      with:
+        script: |
+          core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
+          core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
+
+    - name: Configure
+      shell: pwsh
+      run: |
+        cmake -B build -S . `
+          -G "Visual Studio 17 2022" -A x64 `
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT\scripts\buildsystems\vcpkg.cmake" `
+          -DVCPKG_TARGET_TRIPLET=x64-windows-static
+
+    - name: Build
+      shell: pwsh
+      run: cmake --build build --target HALO --config Release -j
+
+    - name: Verify portability
+      shell: pwsh
+      run: |
+        # The .exe must not import any third-party DLLs — only system DLLs
+        # (kernel32, user32, etc.). vcpkg static triplet + /MT MSVC runtime
+        # means everything is inlined.
+        $exe = "build\HALO_artefacts\Release\HALO.exe"
+        if (-not (Test-Path $exe)) {
+          Write-Error "HALO.exe not found at $exe"
+          exit 1
+        }
+        $deps = dumpbin /DEPENDENTS $exe
+        Write-Output $deps
+        $bad = $deps `
+          | Select-String -Pattern '^\s+(\w[\w\.\-]+\.dll)\s*$' `
+          | ForEach-Object { $_.Matches[0].Groups[1].Value } `
+          | Where-Object { $_ -notmatch '^(KERNEL32|USER32|GDI32|ole32|OLEAUT32|ADVAPI32|SHELL32|SHLWAPI|COMDLG32|COMCTL32|WINMM|VERSION|WS2_32|CRYPT32|BCRYPT|IMM32|SETUPAPI|MSIMG32|UxTheme|d3d11|D3D11|d3dcompiler_47|dwmapi|dxgi|api-ms-.*|WINHTTP|MFPlat|mfplat|mf|mfreadwrite|RPCRT4|NETAPI32|wininet|WINSPOOL|d2d1|dwrite|propsys)\.dll$' }
+        if ($bad) {
+          Write-Error "Non-system DLL imports detected: $bad"
+          exit 1
+        }

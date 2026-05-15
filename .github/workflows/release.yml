@@ -1,0 +1,225 @@
+name: Release
+
+# Builds HALO and uploads it to the Moonbase tenant as a new product release.
+#
+# Triggered by:
+#   - pushing a semver tag `vX.Y.Z` (creates the release named X.Y.Z), or
+#   - running the workflow manually from the Actions tab, supplying the version.
+#
+# Required repository secret:
+#   MOONBASE_API_KEY — Merchant API key from the tenant's account settings.
+#
+# Workflow follows the recipe in
+# https://moonbase.sh/docs/guides/github-actions-product-releases/
+#   1. prepare upload          → POST /api/downloads/prepare
+#   2. upload binary           → PUT  <returned signed URL>
+#   3. publish a new release   → POST /api/products/<id>/releases/new
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Semver version (e.g. 1.2.3). Used only when run manually.'
+        required: true
+        type: string
+      publish_immediately:
+        description: 'Publish to the storefront straight away?'
+        required: false
+        default: true
+        type: boolean
+
+env:
+  # The tenant the binary is published to. Matches the SDK config in
+  # src/license/HaloLicenseBridge.cpp — change in both places to point at a
+  # different environment.
+  MOONBASE_TENANT_HOST: corino-demo.moonbase.sh
+  MOONBASE_PRODUCT_ID: halo
+
+permissions:
+  contents: read
+
+jobs:
+  resolve-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.parse.outputs.version }}
+      major:   ${{ steps.parse.outputs.major }}
+      minor:   ${{ steps.parse.outputs.minor }}
+      patch:   ${{ steps.parse.outputs.patch }}
+      publish: ${{ steps.parse.outputs.publish }}
+    steps:
+      - name: Parse version + publish flag
+        id: parse
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+            PUBLISH="${{ inputs.publish_immediately }}"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+            PUBLISH="true"
+          fi
+          if ! [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "Version '$VERSION' is not a strict semver X.Y.Z" >&2
+            exit 1
+          fi
+          MAJOR="${BASH_REMATCH[1]}"
+          MINOR="${BASH_REMATCH[2]}"
+          PATCH="${BASH_REMATCH[3]}"
+          echo "version=$VERSION"  >> "$GITHUB_OUTPUT"
+          echo "major=$MAJOR"      >> "$GITHUB_OUTPUT"
+          echo "minor=$MINOR"      >> "$GITHUB_OUTPUT"
+          echo "patch=$PATCH"      >> "$GITHUB_OUTPUT"
+          echo "publish=$PUBLISH"  >> "$GITHUB_OUTPUT"
+
+  build-macos:
+    needs: resolve-version
+    runs-on: macos-14
+    outputs:
+      key:  ${{ steps.upload.outputs.key }}
+      name: ${{ steps.zip.outputs.name }}
+    env:
+      VERSION: ${{ needs.resolve-version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/build-halo-macos
+
+      - name: Zip .app bundle
+        id: zip
+        run: |
+          mkdir -p dist
+          NAME="HALO-${VERSION}-macos-arm64.zip"
+          # ditto with --keepParent preserves the .app folder structure and
+          # extended attributes (required for the bundle to launch cleanly).
+          ditto -c -k --keepParent \
+            build/HALO_artefacts/Release/HALO.app \
+            "dist/$NAME"
+          ls -la dist
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare Moonbase upload
+        id: prepare
+        env:
+          MOONBASE_API_KEY: ${{ secrets.MOONBASE_API_KEY }}
+        run: |
+          set -euo pipefail
+          RESPONSE=$(curl -sS --fail-with-body -X POST \
+            -H "Api-Key: $MOONBASE_API_KEY" \
+            "https://${MOONBASE_TENANT_HOST}/api/downloads/prepare?contentType=application%2Foctet-stream")
+          echo "$RESPONSE" | jq .
+          KEY=$(echo "$RESPONSE" | jq -er .key)
+          URL=$(echo "$RESPONSE" | jq -er .url)
+          # Mask the signed URL — it contains short-lived credentials.
+          echo "::add-mask::$URL"
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+          # GitHub Actions has a per-output size limit but the signed URL is
+          # short. Stash in env for the next step rather than re-printing.
+          echo "MOONBASE_UPLOAD_URL=$URL" >> "$GITHUB_ENV"
+
+      - name: Upload binary
+        run: |
+          set -euo pipefail
+          curl -sS --fail-with-body -X PUT \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary "@dist/${{ steps.zip.outputs.name }}" \
+            "$MOONBASE_UPLOAD_URL"
+
+      - name: Re-emit key for the release job
+        id: upload
+        run: echo "key=${{ steps.prepare.outputs.key }}" >> "$GITHUB_OUTPUT"
+
+  build-windows:
+    needs: resolve-version
+    runs-on: windows-2022
+    outputs:
+      key:  ${{ steps.upload.outputs.key }}
+      name: ${{ steps.name.outputs.name }}
+    env:
+      VERSION: ${{ needs.resolve-version.outputs.version }}
+      VCPKG_DEFAULT_TRIPLET: x64-windows-static
+      # vcpkg's GitHub Actions binary cache speeds repeat installs from
+      # minutes down to seconds. Token has read+write on this repo's package
+      # store; provided to all GHA runners by default.
+      VCPKG_BINARY_SOURCES: 'clear;x-gha,readwrite'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/build-halo-windows
+
+      - name: Resolve filename
+        id: name
+        shell: bash
+        run: echo "name=HALO-${VERSION}-windows-x64.exe" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare Moonbase upload
+        id: prepare
+        shell: bash
+        env:
+          MOONBASE_API_KEY: ${{ secrets.MOONBASE_API_KEY }}
+        run: |
+          set -euo pipefail
+          RESPONSE=$(curl -sS --fail-with-body -X POST \
+            -H "Api-Key: $MOONBASE_API_KEY" \
+            "https://${MOONBASE_TENANT_HOST}/api/downloads/prepare?contentType=application%2Foctet-stream")
+          echo "$RESPONSE" | jq .
+          KEY=$(echo "$RESPONSE" | jq -er .key)
+          URL=$(echo "$RESPONSE" | jq -er .url)
+          echo "::add-mask::$URL"
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+          echo "MOONBASE_UPLOAD_URL=$URL" >> "$GITHUB_ENV"
+
+      - name: Upload binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sS --fail-with-body -X PUT \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary "@build/HALO_artefacts/Release/HALO.exe" \
+            "$MOONBASE_UPLOAD_URL"
+
+      - name: Re-emit key for the release job
+        id: upload
+        shell: bash
+        run: echo "key=${{ steps.prepare.outputs.key }}" >> "$GITHUB_OUTPUT"
+
+  publish-release:
+    needs: [resolve-version, build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create release on Moonbase
+        env:
+          MOONBASE_API_KEY: ${{ secrets.MOONBASE_API_KEY }}
+        run: |
+          set -euo pipefail
+
+          PUBLISH=${{ needs.resolve-version.outputs.publish }}
+
+          PAYLOAD=$(jq -nc \
+            --argjson major  ${{ needs.resolve-version.outputs.major }} \
+            --argjson minor  ${{ needs.resolve-version.outputs.minor }} \
+            --argjson patch  ${{ needs.resolve-version.outputs.patch }} \
+            --arg     macKey  "${{ needs.build-macos.outputs.key }}" \
+            --arg     macName "${{ needs.build-macos.outputs.name }}" \
+            --arg     winKey  "${{ needs.build-windows.outputs.key }}" \
+            --arg     winName "${{ needs.build-windows.outputs.name }}" \
+            --arg     description "Automated release built from ${GITHUB_REF_NAME} (commit ${GITHUB_SHA::7})." \
+            '{
+              version: { major: $major, minor: $minor, patch: $patch },
+              description: $description,
+              downloads: [
+                { name: $macName, platform: "Mac",     key: $macKey },
+                { name: $winName, platform: "Windows", key: $winKey }
+              ]
+            }')
+          echo "Release payload:"
+          echo "$PAYLOAD" | jq .
+
+          curl -sS --fail-with-body -X POST \
+            -H "Api-Key: $MOONBASE_API_KEY" \
+            -H "Content-Type: application/json" \
+            -d "$PAYLOAD" \
+            "https://${MOONBASE_TENANT_HOST}/api/products/${MOONBASE_PRODUCT_ID}/releases/new?publishImmediately=${PUBLISH}"
