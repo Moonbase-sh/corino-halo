@@ -63,7 +63,7 @@ cmake -B build -S . -G Ninja
 cmake --build build -j
 ```
 
-The first configure pulls JUCE 8.0.4 and moonbase-cpp v2.1.0 via FetchContent
+The first configure pulls JUCE 8.0.4 and moonbase-cpp v3.0.0 via FetchContent
 (~80 MB). First build takes a few minutes while JUCE compiles. Subsequent
 rebuilds are fast.
 
@@ -194,7 +194,7 @@ src/
   ActivationScreen.{h,cpp}  # CTA → bridge.beginActivation() → poll
   PluginScreen.{h,cpp}      # Transfer curve + knobs + footer
   license/
-    MoonbaseJuceBridge.h    # Vendored copy from moonbase-cpp v2.1.0
+    MoonbaseJuceBridge.h    # Vendored copy from moonbase-cpp v3.0.0
     HaloLicenseBridge.{h,cpp} # Demo-tenant wrapper around MoonbaseUnlockStatus
   ui/
     HaloKnob.{h,cpp}        # Conic-gradient knob (segmented approximation)
