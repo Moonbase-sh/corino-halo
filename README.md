@@ -212,7 +212,7 @@ Grotesk for display type, JetBrains Mono for technical labels, Inter for body.
 
 ## License
 
-This sample is MIT-licensed. JUCE 8 is licensed separately — see JUCE's
+This sample is MIT-licensed — see [`LICENSE`](LICENSE). JUCE 8 is licensed separately — see JUCE's
 licensing terms; this project consumes JUCE under the GPLv3 path implicit in
 `FetchContent`. The Moonbase SDK is MIT-licensed. Bundled fonts ship under
 their respective SIL OFL licenses.
